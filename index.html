@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DIU vs CU Rocket Game</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #cccccc; /* ধূসর ব্যাকগ্রাউন্ড */
+            margin: 0;
+            padding: 10px 0;
+        }
+        h1 { font-size: 2.2em; margin-bottom: 10px; text-align: center; }
+        h2 { font-size: 2em; color: #D32F2F; margin: 5px 0; text-align: center; }
+        p { margin: 5px 0; text-align: center; }
+        #credit { font-size: 1.1em; color: #444; font-style: italic; margin-top: 5px; }
+        #gameContainer {
+            position: relative;
+            border: 2px solid #333;
+            margin-top: 10px;
+            width: 100%;
+            max-width: 1000px;
+            aspect-ratio: 1000 / 600;
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            cursor: default;
+            display: block;
+            image-rendering: -webkit-optimize-contrast;
+        }
+        #burnVideo, #emotionVideo { display: none; position: absolute; pointer-events: none; }
+        #burnVideo { object-fit: cover; }
+        #emotionVideo { object-fit: contain; z-index: 15; background-color: rgba(0, 0, 0, 0.5); }
+        #fireButton {
+            position: absolute;
+            z-index: 10;
+            background-color: #D32F2F;
+            color: white;
+            border: 2px solid white;
+            border-radius: 8px;
+            font-size: 1.2em;
+            font-weight: bold;
+            padding: 10px 15px;
+            cursor: pointer;
+            opacity: 0.9;
+            transition: background-color 0.3s, transform 0.1s;
+        }
+        #fireButton:hover { background-color: #F44336; opacity: 1.0; }
+        #fireButton:active { transform: scale(0.95); }
+        @media (max-width: 600px) {
+            h1 { font-size: 1.8em; }
+            h2 { font-size: 1.5em; }
+            p { font-size: 0.9em; }
+            #credit { font-size: 0.8em; }
+            #fireButton { font-size: 0.9em; padding: 6px 10px; }
+        }
+    </style>
+</head>
+<body>
+    <h1>DIU vs CU: The Rocket Game</h1>
+    <h2 id="scoreDisplay">আপনি 0 টি মিসাইল মেরেছেন</h2>
+    <p>মিসাইল মারার জন্য বাটনে ক্লিক করুন!</p>
+    <p id="credit">Made By Rayhan Khan</p>
+
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <video id="burnVideo" width="405" height="330" muted loop playsinline>
+            <source src="burn.mp4" type="video/mp4">
+        </video>
+        <video id="emotionVideo" src="emotion.mp4" playsinline></video>
+        <button id="fireButton">মিসাইল মারুন</button>
+    </div>
+
+    <audio id="explosionSound" src="https://www.myinstants.com/media/sounds/vine-boom.mp3" preload="auto"></audio>
+    <audio id="launchSound" src="https://www.myinstants.com/media/sounds/rocket-thrusters-83805.mp3" preload="auto"></audio>
+    <audio id="alertSound" src="999.mp4" preload="auto"></audio>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const boomSound = document.getElementById('explosionSound');
+        const burnVideo = document.getElementById('burnVideo');
+        const emotionVideo = document.getElementById('emotionVideo');
+        const fireButton = document.getElementById('fireButton');
+        const launchSound = document.getElementById('launchSound');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        // ★★★ নতুন: alertSound ভেরিয়েবল ★★★
+        const alertSound = document.getElementById('alertSound');
+
+        const baseWidth = 1000;
+        const baseHeight = 600;
+        let scaleFactor = 1;
+        canvas.width = baseWidth;
+        canvas.height = baseHeight;
+
+        const gravity = 0.5;
+        let missile = null;
+        let isFiring = false;
+        let hasInteracted = false;
+        let score = 0;
+
+        const diuCampusImage = new Image();
+        const cuCampusImage = new Image();
+        const rocketImage = new Image();
+        diuCampusImage.src = 'diu.jpg';
+        cuCampusImage.src = 'cu.jpg';
+        rocketImage.src = 'rocket.png';
+
+        let imagesLoaded = 0;
+        const totalImages = 3;
+
+        const launcher = { width: 375, height: 300, x: 50, y: baseHeight - 20 - 300 };
+        const target = { width: 405, height: 330, x: 545, y: baseHeight - 20 - 330 };
+        const rocketSize = { width: 200, height: 100 };
+        let calculatedVel = { vx: 0, vy: 0 };
+
+        function calculateTrajectory() {
+            const timeToTarget = 60;
+            const lx = launcher.x + launcher.width / 2;
+            const ly = launcher.y + launcher.height / 2;
+            const tx = target.x + target.width / 2;
+            const ty = target.y + target.height / 2;
+            const dx = tx - lx;
+            const dy = ty - ly;
+            calculatedVel.vx = dx / timeToTarget;
+            calculatedVel.vy = (dy - 0.5 * gravity * timeToTarget * timeToTarget) / timeToTarget;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, baseWidth, baseHeight);
+            ctx.fillStyle = '#6B8E23';
+            ctx.fillRect(0, baseHeight - 20, baseWidth, 20);
+            ctx.drawImage(diuCampusImage, launcher.x, launcher.y, launcher.width, launcher.height);
+            ctx.drawImage(cuCampusImage, target.x, target.y, target.width, target.height);
+            if (isFiring && missile) {
+                ctx.save();
+                ctx.translate(missile.x, missile.y);
+                const angle = Math.atan2(missile.vy, missile.vx);
+                ctx.rotate(angle);
+                try {
+                    ctx.drawImage(rocketImage, -rocketSize.width / 2, -rocketSize.height / 2, rocketSize.width, rocketSize.height);
+                } catch (e) {
+                    ctx.fillStyle = 'black';
+                    ctx.fillRect(-rocketSize.width / 2, -rocketSize.height / 2, rocketSize.width, rocketSize.height);
+                }
+                ctx.restore();
+            }
+        }
+
+        function positionVideo(videoElement, gameX, gameY, gameWidth, gameHeight) {
+            videoElement.style.top = (gameY * scaleFactor) + 'px';
+            videoElement.style.left = (gameX * scaleFactor) + 'px';
+            videoElement.style.width = (gameWidth * scaleFactor) + 'px';
+            videoElement.style.height = (gameHeight * scaleFactor) + 'px';
+        }
+
+        function update() {
+            if (isFiring && missile) {
+                missile.vy += gravity;
+                missile.x += missile.vx;
+                missile.y += missile.vy;
+                if (missile.x > target.x && missile.x < target.x + target.width && missile.y > target.y && missile.y < target.y + target.height) {
+                    boomSound.currentTime = 0;
+                    boomSound.play().catch(e => console.error("Boom Sound play failed:", e));
+                    // ★★★ নতুন: alertSound প্লে করা ★★★
+                    alertSound.currentTime = 0;
+                    alertSound.play().catch(e => console.error("Alert Sound play failed:", e));
+
+                    isFiring = false;
+                    missile = null;
+                    score++;
+                    scoreDisplay.innerText = `আপনি ${score} টি মিসাইল মেরেছেন`;
+
+                    positionVideo(burnVideo, target.x, target.y, target.width, target.height);
+                    burnVideo.style.display = 'block';
+                    burnVideo.currentTime = 0;
+                    burnVideo.play().catch(e => console.error("Burn video play failed:", e));
+
+                    const videoWidth = 300;
+                    const videoHeight = 250;
+                    const midX = (baseWidth / 2) - (videoWidth / 2);
+                    const midY = (baseHeight / 2) - (videoHeight / 2) - 200;
+                    positionVideo(emotionVideo, midX, midY, videoWidth, videoHeight);
+                    emotionVideo.style.display = 'block';
+                    emotionVideo.currentTime = 0;
+                    emotionVideo.play().catch(e => console.error("Emotion video play failed:", e));
+                } else if (missile.y > baseHeight - 20 || missile.x > baseWidth || missile.x < 0) {
+                    isFiring = false;
+                    missile = null;
+                }
+            }
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        fireButton.addEventListener('click', function(event) {
+            if (!hasInteracted) {
+                const soundsToUnlock = [launchSound, boomSound, alertSound]; // ★★★ alertSound যোগ করা হয়েছে
+                soundsToUnlock.forEach(sound => {
+                    sound.muted = true;
+                    sound.play().then(() => {
+                        sound.pause();
+                        sound.currentTime = 0;
+                        sound.muted = false;
+                    }).catch(() => {});
+                });
+
+                burnVideo.muted = true; burnVideo.play().catch(() => {}); burnVideo.pause();
+                emotionVideo.muted = false; emotionVideo.play().catch(() => {}); emotionVideo.pause();
+                hasInteracted = true;
+            }
+
+            if (burnVideo.style.display === 'block') {
+                burnVideo.style.display = 'none';
+                burnVideo.pause();
+            }
+            if (emotionVideo.style.display === 'block') {
+                emotionVideo.style.display = 'none';
+                emotionVideo.pause();
+            }
+            // ★★★ নতুন: alertSound বন্ধ করা ★★★
+            if (!alertSound.paused) {
+                 alertSound.pause();
+                 alertSound.currentTime = 0;
+            }
+
+
+            if (isFiring) return;
+
+            launchSound.currentTime = 0;
+            launchSound.play().catch(e => console.error("Launch sound failed:", e));
+
+            isFiring = true;
+            missile = {
+                x: launcher.x + launcher.width / 2,
+                y: launcher.y + launcher.height / 2,
+                vx: calculatedVel.vx,
+                vy: calculatedVel.vy
+            };
+        });
+
+        emotionVideo.addEventListener('ended', () => {
+            emotionVideo.style.display = 'none';
+        });
+
+        function positionButton() {
+            const btnWidth = fireButton.offsetWidth;
+            const btnHeight = fireButton.offsetHeight;
+            const gameButtonX = launcher.x + (launcher.width * 0.6);
+            const gameButtonY = launcher.y + (launcher.height * 0.85);
+            const topPosition = (gameButtonY * scaleFactor) - (btnHeight / 2);
+            const leftPosition = (gameButtonX * scaleFactor) - (btnWidth / 2);
+            fireButton.style.top = topPosition + 'px';
+            fireButton.style.left = leftPosition + 'px';
+        }
+
+        function resizeGame() {
+            const canvasDisplayWidth = canvas.clientWidth;
+            scaleFactor = canvasDisplayWidth / baseWidth;
+            positionButton();
+            if (burnVideo.style.display === 'block') {
+                positionVideo(burnVideo, target.x, target.y, target.width, target.height);
+            }
+            if (emotionVideo.style.display === 'block') {
+                const videoWidth = 300;
+                const videoHeight = 250;
+                const midX = (baseWidth / 2) - (videoWidth / 2);
+                const midY = (baseHeight / 2) - (videoHeight / 2) - 200;
+                positionVideo(emotionVideo, midX, midY, videoWidth, videoHeight);
+            }
+        }
+
+        function startGame() {
+            imagesLoaded++;
+            if (imagesLoaded === totalImages) {
+                console.log("সব ছবি লোড হয়েছে। গেম শুরু হচ্ছে...");
+                calculateTrajectory();
+                resizeGame();
+                update();
+            }
+        }
+
+        diuCampusImage.onload = startGame;
+        cuCampusImage.onload = startGame;
+        rocketImage.onload = startGame;
+        window.addEventListener('resize', resizeGame);
+        diuCampusImage.onerror = () => { console.error("'diu.jpg' লোড হয়নি।"); startGame(); };
+        cuCampusImage.onerror = () => { console.error("'cu.jpg' লোড হয়নি।"); startGame(); };
+        rocketImage.onerror = () => { console.error("'rocket.png' লোড হয়নি।"); startGame(); };
+    </script>
+</body>
+</html>
